@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: studyplan
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true          # 자동으로 안전한 값 생성
+      - key: ADMIN_PASSWORD
+        sync: false                  # 배포 시 직접 입력
+      - key: TURSO_DATABASE_URL
+        sync: false                  # Turso에서 받은 libsql:// 주소
+      - key: TURSO_AUTH_TOKEN
+        sync: false                  # Turso에서 받은 토큰
+      - key: ATTEND_START
+        value: "10:00"
+      - key: ATTEND_END
+        value: "22:00"

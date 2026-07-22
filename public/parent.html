@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1222" />
+  <title>자녀 학습 리포트 · 스터디플랜</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app" id="root" style="padding-bottom:40px">
+    <div class="topbar"><div class="brand"><div class="logo">📚</div><span>학습 리포트</span></div></div>
+    <div id="body"><div class="card empty">불러오는 중…</div></div>
+  </div>
+  <script>
+    const ATT_LABEL = { present: '정상 등원', late: '지각', absent: '결석', excused: '사유결석' };
+    const ATT_COLOR = { present: '#10b981', late: '#f59e0b', absent: '#ef4444', excused: '#8b5cf6' };
+    function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+    function fmtDur(sec){sec=Math.floor(sec||0);const h=Math.floor(sec/3600),m=Math.round(sec%3600/60);if(h&&m)return `${h}시간 ${m}분`;if(h)return `${h}시간`;if(m)return `${m}분`;return '0분';}
+    function hhmm(ms){return ms?new Date(ms).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Seoul'}):'—';}
+
+    function monthlyHtml(m){
+      const [y,mo]=m.month.split('-').map(Number);
+      const first=new Date(Date.UTC(y,mo-1,1));
+      const startDow=(first.getUTCDay()+6)%7;
+      const daysIn=new Date(Date.UTC(y,mo,0)).getUTCDate();
+      const map=Object.fromEntries(m.byDay.map(d=>[d.study_date,d.sec]));
+      const maxSec=Math.max(1,...m.byDay.map(d=>d.sec));
+      let cells='';
+      for(let i=0;i<startDow;i++)cells+='<div class="cal-cell empty-cell"></div>';
+      for(let d=1;d<=daysIn;d++){const ds=`${m.month}-${String(d).padStart(2,'0')}`;const sec=map[ds]||0;const it=sec?0.2+0.8*(sec/maxSec):0;
+        cells+=`<div class="cal-cell" title="${ds}: ${fmtDur(sec)}"><span class="cal-d">${d}</span><span class="cal-dot" style="${sec?`background:rgba(99,102,241,${it.toFixed(2)})`:'background:transparent'}"></span></div>`;}
+      const subjTotal=Math.max(1,m.bySubject.reduce((a,b)=>a+b.sec,0));
+      const subj=m.bySubject.length?m.bySubject.map(s=>`<div class="subj-row"><div class="top"><span>${esc(s.name)}</span><span class="muted">${fmtDur(s.sec)}</span></div><div class="track"><div class="fill" style="width:${s.sec/subjTotal*100}%;background:${s.color}"></div></div></div>`).join(''):'<div class="empty">기록 없음</div>';
+      const a=m.attendance;
+      return `
+        <div class="tiles" style="margin-bottom:14px">
+          <div class="tile"><div class="k">이번달 총 공부</div><div class="v" style="font-size:22px">${fmtDur(m.totalSec)}</div></div>
+          <div class="tile"><div class="k">학습일 / 출석일</div><div class="v" style="font-size:22px">${m.activeDays}<small> / ${m.attendDays}일</small></div></div>
+          <div class="tile"><div class="k">학습일 평균</div><div class="v" style="font-size:22px">${fmtDur(m.avgPerActiveDay)}</div></div>
+        </div>
+        <div class="card"><div class="section-title">${mo}월 학습 달력</div>
+          <div class="cal-head">${['월','화','수','목','금','토','일'].map(d=>`<div>${d}</div>`).join('')}</div>
+          <div class="cal-grid">${cells}</div></div>
+        <div class="card"><div class="section-title">출결 요약</div>
+          <div class="att-summary">
+            <div class="asum"><div class="v" style="color:#10b981">${a.present}</div><div class="k">정상</div></div>
+            <div class="asum"><div class="v" style="color:#f59e0b">${a.late}</div><div class="k">지각</div></div>
+            <div class="asum"><div class="v" style="color:#ef4444">${a.absent}</div><div class="k">결석</div></div>
+            <div class="asum"><div class="v" style="color:#8b5cf6">${a.excused}</div><div class="k">사유결석</div></div>
+          </div></div>
+        <div class="card"><div class="section-title">과목별 공부시간</div><div class="subj-list">${subj}</div></div>`;
+    }
+
+    async function load(){
+      const params=new URLSearchParams(location.search);
+      const t=params.get('t');
+      const body=document.getElementById('body');
+      if(!t){body.innerHTML='<div class="card empty">잘못된 접근입니다. 링크를 다시 확인해 주세요.</div>';return;}
+      let data;
+      try{const r=await fetch('/api/parent/'+encodeURIComponent(t));if(!r.ok)throw new Error();data=await r.json();}
+      catch{body.innerHTML='<div class="card empty">유효하지 않거나 만료된 링크입니다.<br>학원에 문의해 주세요.</div>';return;}
+      const st=data.attendance?data.attendance.status:null;
+      const sessions=data.sessions||[];
+      const plans=data.plans||[];
+      const doneP=plans.filter(p=>p.done).length;
+      body.innerHTML=`
+        <div class="card" style="margin-bottom:14px">
+          <div style="font-size:20px;font-weight:800">${esc(data.student.name)} ${data.student.grade?`<span class="muted" style="font-weight:500;font-size:15px">${esc(data.student.grade)}</span>`:''}</div>
+          <div class="subtitle">오늘 ${data.today} · 운영 ${data.attendStart}~${data.attendEnd}</div>
+        </div>
+        <div class="card" style="margin-bottom:14px">
+          <div class="section-title">오늘 출결 ${st?`<span class="pill" style="background:${ATT_COLOR[st]}22;color:${ATT_COLOR[st]}">${ATT_LABEL[st]}</span>`:'<span class="pill off">미등원</span>'}</div>
+          <div class="att-grid">
+            <div class="att-slot ${data.attendance&&data.attendance.check_in?'on':''}"><div class="k">등원</div><div class="v">${hhmm(data.attendance&&data.attendance.check_in)}</div></div>
+            <div class="att-slot ${data.attendance&&data.attendance.check_out?'on':''}"><div class="k">하원</div><div class="v">${hhmm(data.attendance&&data.attendance.check_out)}</div></div>
+          </div>
+        </div>
+        <div class="tiles" style="margin-bottom:14px">
+          <div class="tile"><div class="k">오늘 공부</div><div class="v" style="font-size:22px">${fmtDur(data.todaySec)}</div></div>
+          <div class="tile"><div class="k">오늘 계획</div><div class="v" style="font-size:22px">${doneP}<small> / ${plans.length}</small></div></div>
+        </div>
+        <div class="card" style="margin-bottom:14px"><div class="section-title">오늘 공부 기록</div>
+          <div class="list">${sessions.length?sessions.map(s=>`<div class="item"><span class="dot" style="background:${s.subject_color||'#94a3b8'}"></span><div class="main"><div class="t">${esc(s.subject_name||'미지정')}</div><div class="s">${hhmm(s.started_at)}</div></div><span class="dur">${fmtDur(s.duration_sec)}</span></div>`).join(''):'<div class="empty">아직 오늘 기록이 없어요.</div>'}</div>
+        </div>
+        <div class="card" style="margin-bottom:14px"><div class="section-title">오늘 계획</div>
+          <div class="list">${plans.length?plans.map(p=>`<div class="item ${p.done?'done':''}"><span class="pill ${p.done?'on':'off'}">${p.done?'완료':'진행'}</span><div class="main"><div class="t">${esc(p.content)}</div></div></div>`).join(''):'<div class="empty">등록된 계획이 없어요.</div>'}</div>
+        </div>
+        <div class="section-title" style="margin:18px 4px 4px;font-size:15px;color:var(--text)">이번달 리포트</div>
+        ${monthlyHtml(data.monthly)}
+        <div class="subtitle" style="text-align:center;margin-top:20px">스터디플랜 · 자동 생성 리포트</div>`;
+    }
+    load();
+  </script>
+</body>
+</html>
