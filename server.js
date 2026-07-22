@@ -1,387 +1,161 @@
-'use strict';
-const express = require('express');
-const path = require('path');
-const crypto = require('crypto');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const db = require('./db');
+# 📚 스터디플랜 — 학원 자율학습 관리 앱
 
-const app = express();
-const PORT = process.env.PORT || 3000;
-const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
-const TZ = 'Asia/Seoul';
+10시부터 22시까지 운영되는 자율학습 프로그램을 위한 **공부시간·계획 관리 웹앱**입니다.
+학생은 휴대폰·태블릿·PC에서 로그인해 타이머로 공부시간을 기록하고 계획을 세우며,
+관리자(선생님)는 전체 학생의 학습 현황을 실시간으로 확인합니다.
 
-app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+별도 설치 앱이 아닌 **웹앱**이라 학생들은 브라우저 주소만 입력하면 바로 사용할 수 있습니다.
 
-/* ---------------- date helpers (KST) ---------------- */
-function dateStrKST(d = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d);
-  const o = {};
-  for (const p of parts) o[p.type] = p.value;
-  return `${o.year}-${o.month}-${o.day}`;
-}
-function weekStartKST(dateStr) {
-  const [y, m, dd] = dateStr.split('-').map(Number);
-  const d = new Date(Date.UTC(y, m - 1, dd));
-  const dow = (d.getUTCDay() + 6) % 7;
-  d.setUTCDate(d.getUTCDate() - dow);
-  return d.toISOString().slice(0, 10);
-}
-function timeStrKST(epochMs) {
-  return new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(epochMs));
-}
-const ATTEND_START = process.env.ATTEND_START || '10:00';
-const ATTEND_END = process.env.ATTEND_END || '22:00';
-function computeStatus(checkInMs) { return timeStrKST(checkInMs) <= ATTEND_START ? 'present' : 'late'; }
+---
 
-// wrap async route handlers so rejections become clean 500s
-const h = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+## ✨ 주요 기능
 
-/* ---------------- auth ---------------- */
-function sign(user) { return jwt.sign({ id: user.id, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: '30d' }); }
-const auth = h(async (req, res, next) => {
-  const hd = req.headers.authorization || '';
-  const token = hd.startsWith('Bearer ') ? hd.slice(7) : null;
-  if (!token) return res.status(401).json({ error: '로그인이 필요합니다.' });
-  let payload;
-  try { payload = jwt.verify(token, JWT_SECRET); }
-  catch { return res.status(401).json({ error: '세션이 만료되었습니다. 다시 로그인해 주세요.' }); }
-  const user = await db.get('SELECT id, username, name, role, grade, active FROM users WHERE id=?', payload.id);
-  if (!user || !user.active) return res.status(401).json({ error: '유효하지 않은 계정입니다.' });
-  req.user = user;
-  next();
-});
-function adminOnly(req, res, next) {
-  if (req.user.role !== 'admin') return res.status(403).json({ error: '관리자 권한이 필요합니다.' });
-  next();
-}
+**학생용**
+- **출석 체크** — 등원/하원 버튼으로 출결 기록 (운영시간 기준 자동 지각 판정)
+- 과목별 **실시간 타이머** — 시작/종료로 순공부시간 자동 기록 (새로고침해도 유지)
+- 지난 공부시간 **직접 추가** (분 단위)
+- **오늘 계획 / 주간 목표** 작성 및 완료 체크, 달성률 표시 (홈 화면에서도 바로 입력 가능)
+- **과목별 주간 목표** 설정 및 진행률 확인
+- **통계** — 주간(최근 7일 그래프·과목별 분포·목표 진행률) + **월간 리포트**(학습 달력·출결 요약·과목별·계획 달성률)
+- 비밀번호 변경
 
-/* ---------------- auth routes ---------------- */
-app.post('/api/register', h(async (req, res) => {
-  const { username, name, password, grade } = req.body || {};
-  if (!username || !name || !password) return res.status(400).json({ error: '아이디, 이름, 비밀번호를 모두 입력하세요.' });
-  if (String(password).length < 4) return res.status(400).json({ error: '비밀번호는 4자 이상이어야 합니다.' });
-  if (await db.get('SELECT id FROM users WHERE username=?', username)) return res.status(409).json({ error: '이미 사용 중인 아이디입니다.' });
-  const hash = bcrypt.hashSync(String(password), 10);
-  const info = await db.run('INSERT INTO users (username, name, password_hash, role, grade) VALUES (?,?,?,?,?)', username, name, hash, 'student', grade || null);
-  const user = await db.get('SELECT id, username, name, role, grade FROM users WHERE id=?', info.lastInsertRowid);
-  res.json({ token: sign(user), user });
-}));
+**관리자용**
+- **학생 현황 대시보드** — 오늘 등원 인원, 전체 순공부시간, 학생별 출결·공부시간·계획 달성률
+- 학생 **상세 보기** — 출결·오늘 공부 기록·계획·주간 누적
+- **출결 수정** — 상태(정상/지각/결석/사유결석)·등하원 시각·메모 직접 조정
+- **월간 리포트** 학생별 열람, **과목별 목표** 설정
+- **하루 학습 리포트 PDF** — 학생별로 날짜를 골라 그날의 출결·공부시간·과목별·계획 달성을 PDF로 저장/인쇄
+- **학부모 알림** — 학부모 열람 링크 발급 + 일일 요약 **알림 문구 복사**(카톡·문자로 전달)
+- 학생 **계정 관리** — 계정 추가, 비밀번호 초기화, 활성/비활성 전환
 
-app.post('/api/login', h(async (req, res) => {
-  const { username, password } = req.body || {};
-  const user = await db.get('SELECT * FROM users WHERE username=?', username);
-  if (!user || !bcrypt.compareSync(String(password || ''), user.password_hash)) return res.status(401).json({ error: '아이디 또는 비밀번호가 올바르지 않습니다.' });
-  if (!user.active) return res.status(403).json({ error: '비활성화된 계정입니다. 관리자에게 문의하세요.' });
-  res.json({ token: sign(user), user: { id: user.id, username: user.username, name: user.name, role: user.role, grade: user.grade } });
-}));
+**학부모용**
+- 로그인 없이 **열람 링크**로 자녀의 오늘 출결·공부시간·계획과 이번달 리포트를 확인
 
-app.get('/api/me', auth, (req, res) => res.json({ user: req.user }));
+---
 
-app.post('/api/me/password', auth, h(async (req, res) => {
-  const { current, next: nextPw } = req.body || {};
-  const row = await db.get('SELECT password_hash FROM users WHERE id=?', req.user.id);
-  if (!bcrypt.compareSync(String(current || ''), row.password_hash)) return res.status(400).json({ error: '현재 비밀번호가 올바르지 않습니다.' });
-  if (String(nextPw || '').length < 4) return res.status(400).json({ error: '새 비밀번호는 4자 이상이어야 합니다.' });
-  await db.run('UPDATE users SET password_hash=? WHERE id=?', bcrypt.hashSync(String(nextPw), 10), req.user.id);
-  res.json({ ok: true });
-}));
+## 🚀 빠른 시작 (내 컴퓨터에서 실행)
 
-/* ---------------- subjects ---------------- */
-app.get('/api/subjects', auth, h(async (req, res) => {
-  res.json(await db.all('SELECT * FROM subjects ORDER BY sort_order, id'));
-}));
+### 1. Node.js 설치
+[nodejs.org](https://nodejs.org) 에서 **버전 22.5 이상**(LTS 권장)을 설치하세요.
+설치 확인:
+```bash
+node --version   # v22.5.0 이상이면 OK
+```
 
-/* ---------------- study sessions ---------------- */
-app.post('/api/sessions', auth, h(async (req, res) => {
-  let { subject_id, started_at, ended_at, duration_sec, memo } = req.body || {};
-  started_at = Number(started_at); ended_at = Number(ended_at);
-  if (!started_at || !ended_at || ended_at < started_at) return res.status(400).json({ error: '시간 정보가 올바르지 않습니다.' });
-  const computed = Math.round((ended_at - started_at) / 1000);
-  duration_sec = Number.isFinite(duration_sec) && duration_sec > 0 ? Math.round(duration_sec) : computed;
-  if (duration_sec <= 0) return res.status(400).json({ error: '기록 시간이 0입니다.' });
-  const study_date = dateStrKST(new Date(started_at));
-  const info = await db.run('INSERT INTO study_sessions (user_id, subject_id, study_date, started_at, ended_at, duration_sec, memo) VALUES (?,?,?,?,?,?,?)',
-    req.user.id, subject_id || null, study_date, started_at, ended_at, duration_sec, memo || null);
-  res.json(await db.get('SELECT * FROM study_sessions WHERE id=?', info.lastInsertRowid));
-}));
+### 2. 실행
+압축을 푼 폴더에서 터미널(명령 프롬프트)을 열고:
+```bash
+npm install      # 최초 1회만 (필요 패키지 설치)
+npm start        # 서버 실행
+```
+브라우저에서 **http://localhost:3000** 접속.
 
-app.post('/api/sessions/manual', auth, h(async (req, res) => {
-  let { subject_id, study_date, minutes, memo } = req.body || {};
-  minutes = Number(minutes);
-  if (!study_date || !minutes || minutes <= 0) return res.status(400).json({ error: '날짜와 시간(분)을 올바르게 입력하세요.' });
-  const started = new Date(`${study_date}T00:00:00`).getTime();
-  const dur = Math.round(minutes * 60);
-  const info = await db.run('INSERT INTO study_sessions (user_id, subject_id, study_date, started_at, ended_at, duration_sec, memo) VALUES (?,?,?,?,?,?,?)',
-    req.user.id, subject_id || null, study_date, started, started + dur * 1000, dur, memo || null);
-  res.json(await db.get('SELECT * FROM study_sessions WHERE id=?', info.lastInsertRowid));
-}));
+### 3. 첫 로그인
+- 관리자 최초 계정 — **아이디 `admin` / 비밀번호 `admin1234`**
+- ⚠️ 로그인 후 **설정 → 비밀번호 변경**에서 반드시 변경하세요.
 
-app.get('/api/sessions', auth, h(async (req, res) => {
-  const date = req.query.date || dateStrKST();
-  res.json(await db.all(`SELECT s.*, sub.name AS subject_name, sub.color AS subject_color
-    FROM study_sessions s LEFT JOIN subjects sub ON sub.id = s.subject_id
-    WHERE s.user_id=? AND s.study_date=? ORDER BY s.started_at DESC`, req.user.id, date));
-}));
+---
 
-app.delete('/api/sessions/:id', auth, h(async (req, res) => {
-  const row = await db.get('SELECT user_id FROM study_sessions WHERE id=?', req.params.id);
-  if (!row || row.user_id !== req.user.id) return res.status(404).json({ error: '기록을 찾을 수 없습니다.' });
-  await db.run('DELETE FROM study_sessions WHERE id=?', req.params.id);
-  res.json({ ok: true });
-}));
+## 🏫 학원 안에서 학생들이 접속하게 하기 (같은 WiFi)
 
-/* ---------------- stats ---------------- */
-app.get('/api/stats/summary', auth, h(async (req, res) => {
-  const userId = req.query.user_id && req.user.role === 'admin' ? Number(req.query.user_id) : req.user.id;
-  const today = dateStrKST();
-  const weekStart = weekStartKST(today);
-  const todaySec = (await db.get('SELECT COALESCE(SUM(duration_sec),0) AS s FROM study_sessions WHERE user_id=? AND study_date=?', userId, today)).s;
-  const weekSec = (await db.get('SELECT COALESCE(SUM(duration_sec),0) AS s FROM study_sessions WHERE user_id=? AND study_date>=?', userId, weekStart)).s;
-  const byDay = await db.all(`SELECT study_date, SUM(duration_sec) AS sec FROM study_sessions
-    WHERE user_id=? AND study_date >= date(?, '-6 day') GROUP BY study_date`, userId, today);
-  const bySubject = await db.all(`SELECT COALESCE(sub.name,'미지정') AS name, COALESCE(sub.color,'#94a3b8') AS color, SUM(s.duration_sec) AS sec
-    FROM study_sessions s LEFT JOIN subjects sub ON sub.id=s.subject_id
-    WHERE s.user_id=? AND s.study_date>=? GROUP BY s.subject_id ORDER BY sec DESC`, userId, weekStart);
-  res.json({ today, todaySec, weekSec, byDay, bySubject });
-}));
+가장 간단하고 **무료**인 방법입니다. 자율학습실 PC 한 대를 서버로 쓰면 됩니다.
 
-/* ---------------- plans ---------------- */
-app.get('/api/plans', auth, h(async (req, res) => {
-  const scope = req.query.scope === 'weekly' ? 'weekly' : 'daily';
-  const userId = req.query.user_id && req.user.role === 'admin' ? Number(req.query.user_id) : req.user.id;
-  let date = req.query.date || dateStrKST();
-  if (scope === 'weekly') date = weekStartKST(date);
-  res.json(await db.all(`SELECT p.*, sub.name AS subject_name, sub.color AS subject_color
-    FROM plans p LEFT JOIN subjects sub ON sub.id=p.subject_id
-    WHERE p.user_id=? AND p.scope=? AND p.plan_date=? ORDER BY p.done, p.sort_order, p.id`, userId, scope, date));
-}));
+1. 서버로 쓸 PC에서 위 방법대로 `npm start` 실행
+2. 그 PC의 내부 IP 주소 확인
+   - Windows: 명령 프롬프트에서 `ipconfig` → "IPv4 주소" (예: `192.168.0.15`)
+   - Mac: `ifconfig | grep "inet "` 또는 시스템 설정 → 네트워크
+3. 학생들은 같은 WiFi에서 브라우저에 **`http://192.168.0.15:3000`** 입력 (숫자는 위에서 확인한 IP로)
+4. 방화벽에서 3000 포트 접속을 허용해야 할 수 있습니다.
 
-app.post('/api/plans', auth, h(async (req, res) => {
-  let { scope, plan_date, content, subject_id, target_min } = req.body || {};
-  scope = scope === 'weekly' ? 'weekly' : 'daily';
-  if (!content || !String(content).trim()) return res.status(400).json({ error: '계획 내용을 입력하세요.' });
-  plan_date = plan_date || dateStrKST();
-  if (scope === 'weekly') plan_date = weekStartKST(plan_date);
-  const maxOrder = (await db.get('SELECT COALESCE(MAX(sort_order),0) AS m FROM plans WHERE user_id=? AND scope=? AND plan_date=?', req.user.id, scope, plan_date)).m;
-  const info = await db.run('INSERT INTO plans (user_id, scope, plan_date, subject_id, content, target_min, sort_order) VALUES (?,?,?,?,?,?,?)',
-    req.user.id, scope, plan_date, subject_id || null, String(content).trim(), target_min ? Number(target_min) : null, maxOrder + 1);
-  res.json(await db.get('SELECT * FROM plans WHERE id=?', info.lastInsertRowid));
-}));
+> 서버 PC는 자율학습 시간 동안 켜져 있어야 합니다.
 
-app.patch('/api/plans/:id', auth, h(async (req, res) => {
-  const row = await db.get('SELECT * FROM plans WHERE id=?', req.params.id);
-  if (!row || row.user_id !== req.user.id) return res.status(404).json({ error: '계획을 찾을 수 없습니다.' });
-  const { content, done, subject_id, target_min } = req.body || {};
-  await db.run('UPDATE plans SET content=?, done=?, subject_id=?, target_min=? WHERE id=?',
-    content !== undefined ? String(content) : row.content,
-    done !== undefined ? (done ? 1 : 0) : row.done,
-    subject_id !== undefined ? (subject_id || null) : row.subject_id,
-    target_min !== undefined ? (target_min ? Number(target_min) : null) : row.target_min,
-    row.id);
-  res.json(await db.get('SELECT * FROM plans WHERE id=?', row.id));
-}));
+---
 
-app.delete('/api/plans/:id', auth, h(async (req, res) => {
-  const row = await db.get('SELECT user_id FROM plans WHERE id=?', req.params.id);
-  if (!row || row.user_id !== req.user.id) return res.status(404).json({ error: '계획을 찾을 수 없습니다.' });
-  await db.run('DELETE FROM plans WHERE id=?', req.params.id);
-  res.json({ ok: true });
-}));
+## 🌐 인터넷 어디서나 접속하는 "진짜 링크" 만들기 (배포)
 
-/* ---------------- attendance ---------------- */
-app.get('/api/config', (req, res) => res.json({ attendStart: ATTEND_START, attendEnd: ATTEND_END }));
+인터넷 어디서나 접속되는 정식 링크(`https://...onrender.com`)를 **무료로, 데이터도 안전하게** 만들 수 있습니다.
+→ 단계별 상세 안내는 **[DEPLOY.md](DEPLOY.md)** 파일을 그대로 따라 하세요. (Render + Turso, 약 15~20분)
 
-async function getAttendance(userId, date) {
-  return (await db.get('SELECT * FROM attendance WHERE user_id=? AND att_date=?', userId, date)) || null;
-}
+핵심만 요약하면:
+- **Render**(무료)에 앱을 올려 링크를 만들고,
+- 데이터는 **Turso**(무료 클라우드 DB)에 저장해 서버가 잠들었다 깨어나도 기록이 남게 합니다.
+- 저장소에 포함된 `render.yaml` 덕분에 Render가 설정을 자동으로 잡아줍니다. 환경변수 몇 개만 입력하면 끝.
 
-app.get('/api/attendance/today', auth, h(async (req, res) => {
-  res.json(await getAttendance(req.user.id, dateStrKST()));
-}));
+> 무료 서버는 15분 미사용 시 잠들고 다음 접속 때 30초~1분 깨어나는 지연이 있습니다(데이터는 안전).
+> 항상 즉시 반응하게 하려면 Render 유료 플랜으로 올리면 됩니다.
 
-app.post('/api/attendance/checkin', auth, h(async (req, res) => {
-  const date = dateStrKST(), now = Date.now();
-  const cur = await getAttendance(req.user.id, date);
-  if (cur && cur.check_in) return res.json(cur);
-  const status = computeStatus(now);
-  if (cur) {
-    await db.run('UPDATE attendance SET check_in=?, status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
-      now, status === 'present' ? (cur.status === 'excused' ? 'excused' : 'present') : status, cur.id);
-  } else {
-    await db.run('INSERT INTO attendance (user_id, att_date, check_in, status) VALUES (?,?,?,?)', req.user.id, date, now, status);
-  }
-  res.json(await getAttendance(req.user.id, date));
-}));
+로컬(`npm start`)에서는 `TURSO_*` 설정 없이 그대로 `data/study.db` 파일을 사용하고,
+배포 시 `TURSO_DATABASE_URL`·`TURSO_AUTH_TOKEN`만 있으면 자동으로 클라우드 DB를 사용합니다. (코드는 동일)
 
-app.post('/api/attendance/checkout', auth, h(async (req, res) => {
-  const date = dateStrKST(), now = Date.now();
-  const cur = await getAttendance(req.user.id, date);
-  if (!cur || !cur.check_in) return res.status(400).json({ error: '먼저 등원 체크를 해주세요.' });
-  await db.run('UPDATE attendance SET check_out=?, updated_at=CURRENT_TIMESTAMP WHERE id=?', now, cur.id);
-  res.json(await getAttendance(req.user.id, date));
-}));
+---
 
-app.post('/api/admin/attendance', auth, adminOnly, h(async (req, res) => {
-  let { user_id, date, status, note, check_in_time, check_out_time } = req.body || {};
-  if (!user_id || !date) return res.status(400).json({ error: '학생과 날짜가 필요합니다.' });
-  const valid = ['present', 'late', 'absent', 'excused'];
-  const toMs = (t) => (t ? new Date(`${date}T${t}:00+09:00`).getTime() : null);
-  const cur = await getAttendance(user_id, date);
-  const ci = check_in_time !== undefined ? toMs(check_in_time) : (cur ? cur.check_in : null);
-  const co = check_out_time !== undefined ? toMs(check_out_time) : (cur ? cur.check_out : null);
-  const st = status && valid.includes(status) ? status : (cur ? cur.status : 'present');
-  if (cur) {
-    await db.run('UPDATE attendance SET check_in=?, check_out=?, status=?, note=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
-      ci, co, st, note !== undefined ? note : cur.note, cur.id);
-  } else {
-    await db.run('INSERT INTO attendance (user_id, att_date, check_in, check_out, status, note) VALUES (?,?,?,?,?,?)',
-      user_id, date, ci, co, st, note || null);
-  }
-  res.json(await getAttendance(user_id, date));
-}));
+## ⚙️ 환경변수 (선택)
 
-/* ---------------- subject targets ---------------- */
-app.get('/api/subject-targets', auth, h(async (req, res) => {
-  const userId = req.query.user_id && req.user.role === 'admin' ? Number(req.query.user_id) : req.user.id;
-  const weekStart = weekStartKST(dateStrKST());
-  res.json(await db.all(`SELECT sub.id AS subject_id, sub.name, sub.color, sub.sort_order,
-      COALESCE(t.weekly_min, 0) AS weekly_min,
-      COALESCE((SELECT SUM(duration_sec) FROM study_sessions s WHERE s.user_id=? AND s.subject_id=sub.id AND s.study_date>=?),0) AS week_sec
-    FROM subjects sub LEFT JOIN subject_targets t ON t.subject_id=sub.id AND t.user_id=?
-    ORDER BY sub.sort_order, sub.id`, userId, weekStart, userId));
-}));
+| 변수 | 설명 | 기본값 |
+|------|------|--------|
+| `PORT` | 서버 포트 | `3000` |
+| `JWT_SECRET` | 로그인 토큰 암호화 키 (배포 시 꼭 지정) | 실행 시 랜덤 생성 |
+| `ADMIN_PASSWORD` | 최초 생성되는 관리자 비밀번호 | `admin1234` |
+| `TURSO_DATABASE_URL` | 클라우드 DB 주소(배포 시). 없으면 로컬 파일 사용 | 없음(로컬 파일) |
+| `TURSO_AUTH_TOKEN` | 클라우드 DB 토큰(배포 시) | 없음 |
+| `DB_PATH` | 로컬 DB 파일 경로 | `data/study.db` |
+| `ATTEND_START` | 등원 기준 시각 (이후 등원 시 '지각') | `10:00` |
+| `ATTEND_END` | 하원 기준 시각 (표시용) | `22:00` |
 
-app.put('/api/subject-targets', auth, h(async (req, res) => {
-  const userId = req.body.user_id && req.user.role === 'admin' ? Number(req.body.user_id) : req.user.id;
-  const targets = Array.isArray(req.body.targets) ? req.body.targets : [];
-  for (const t of targets) {
-    const mins = Math.max(0, Math.round(Number(t.weekly_min) || 0));
-    await db.run(`INSERT INTO subject_targets (user_id, subject_id, weekly_min) VALUES (?,?,?)
-      ON CONFLICT(user_id, subject_id) DO UPDATE SET weekly_min=excluded.weekly_min`, userId, Number(t.subject_id), mins);
-  }
-  res.json({ ok: true });
-}));
+예시:
+```bash
+JWT_SECRET=긴랜덤문자열 ADMIN_PASSWORD=my-secret npm start
+```
 
-/* ---------------- monthly report ---------------- */
-async function monthlyReport(userId, month) {
-  const like = month + '-%';
-  const totalSec = (await db.get("SELECT COALESCE(SUM(duration_sec),0) s FROM study_sessions WHERE user_id=? AND study_date LIKE ?", userId, like)).s;
-  const byDay = await db.all("SELECT study_date, SUM(duration_sec) sec FROM study_sessions WHERE user_id=? AND study_date LIKE ? GROUP BY study_date", userId, like);
-  const bySubject = await db.all(`SELECT COALESCE(sub.name,'미지정') name, COALESCE(sub.color,'#94a3b8') color, SUM(s.duration_sec) sec
-    FROM study_sessions s LEFT JOIN subjects sub ON sub.id=s.subject_id
-    WHERE s.user_id=? AND s.study_date LIKE ? GROUP BY s.subject_id ORDER BY sec DESC`, userId, like);
-  const activeDays = byDay.length;
-  const att = await db.all("SELECT status, COUNT(*) c FROM attendance WHERE user_id=? AND att_date LIKE ? GROUP BY status", userId, like);
-  const attendance = { present: 0, late: 0, absent: 0, excused: 0 };
-  for (const a of att) attendance[a.status] = a.c;
-  const attendDays = attendance.present + attendance.late;
-  const planRow = await db.get("SELECT COUNT(*) t, COALESCE(SUM(done),0) d FROM plans WHERE user_id=? AND scope='daily' AND plan_date LIKE ?", userId, like);
-  return {
-    month, totalSec, activeDays,
-    avgPerActiveDay: activeDays ? Math.round(totalSec / activeDays) : 0,
-    byDay, bySubject, attendance, attendDays,
-    plans: { total: planRow.t, done: planRow.d, rate: planRow.t ? Math.round(planRow.d / planRow.t * 100) : 0 },
-  };
-}
-app.get('/api/stats/monthly', auth, h(async (req, res) => {
-  const userId = req.query.user_id && req.user.role === 'admin' ? Number(req.query.user_id) : req.user.id;
-  const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : dateStrKST().slice(0, 7);
-  res.json(await monthlyReport(userId, month));
-}));
+---
 
-/* ---------------- admin ---------------- */
-app.get('/api/admin/students', auth, adminOnly, h(async (req, res) => {
-  const today = dateStrKST();
-  const students = await db.all(`SELECT u.id, u.username, u.name, u.grade, u.active,
-      (SELECT COALESCE(SUM(duration_sec),0) FROM study_sessions s WHERE s.user_id=u.id AND s.study_date=?) AS today_sec,
-      (SELECT COUNT(*) FROM study_sessions s WHERE s.user_id=u.id AND s.study_date=?) AS today_sessions,
-      (SELECT COUNT(*) FROM plans p WHERE p.user_id=u.id AND p.scope='daily' AND p.plan_date=?) AS plan_total,
-      (SELECT COUNT(*) FROM plans p WHERE p.user_id=u.id AND p.scope='daily' AND p.plan_date=? AND p.done=1) AS plan_done,
-      a.status AS att_status, a.check_in AS att_checkin, a.check_out AS att_checkout
-    FROM users u LEFT JOIN attendance a ON a.user_id=u.id AND a.att_date=?
-    WHERE u.role='student' ORDER BY u.active DESC, today_sec DESC, u.name`, today, today, today, today, today);
-  res.json({ date: today, attendStart: ATTEND_START, students });
-}));
+## 💾 데이터 보관 · 백업
 
-app.get('/api/admin/students/:id', auth, adminOnly, h(async (req, res) => {
-  const student = await db.get("SELECT id, username, name, grade, active, created_at FROM users WHERE id=? AND role='student'", req.params.id);
-  if (!student) return res.status(404).json({ error: '학생을 찾을 수 없습니다.' });
-  const today = dateStrKST();
-  const sessions = await db.all(`SELECT s.*, sub.name AS subject_name, sub.color AS subject_color FROM study_sessions s
-    LEFT JOIN subjects sub ON sub.id=s.subject_id WHERE s.user_id=? AND s.study_date=? ORDER BY s.started_at DESC`, student.id, today);
-  const plans = await db.all(`SELECT p.*, sub.name AS subject_name FROM plans p LEFT JOIN subjects sub ON sub.id=p.subject_id
-    WHERE p.user_id=? AND p.scope='daily' AND p.plan_date=? ORDER BY p.done, p.sort_order`, student.id, today);
-  const attendance = await getAttendance(student.id, today);
-  res.json({ student, sessions, plans, attendance, attendStart: ATTEND_START });
-}));
+모든 데이터는 **`data/study.db`** 파일 하나에 저장됩니다(SQLite).
+이 파일만 복사해 두면 완전한 백업이며, 옮기면 그대로 복원됩니다. 정기적으로 복사해 두세요.
 
-app.post('/api/admin/students', auth, adminOnly, h(async (req, res) => {
-  const { username, name, password, grade } = req.body || {};
-  if (!username || !name || !password) return res.status(400).json({ error: '아이디, 이름, 비밀번호를 입력하세요.' });
-  if (await db.get('SELECT id FROM users WHERE username=?', username)) return res.status(409).json({ error: '이미 사용 중인 아이디입니다.' });
-  const info = await db.run('INSERT INTO users (username, name, password_hash, role, grade) VALUES (?,?,?,?,?)',
-    username, name, bcrypt.hashSync(String(password), 10), 'student', grade || null);
-  res.json(await db.get('SELECT id, username, name, grade, active FROM users WHERE id=?', info.lastInsertRowid));
-}));
+---
 
-app.post('/api/admin/students/:id/reset-password', auth, adminOnly, h(async (req, res) => {
-  const { password } = req.body || {};
-  if (String(password || '').length < 4) return res.status(400).json({ error: '비밀번호는 4자 이상이어야 합니다.' });
-  const st = await db.get("SELECT id FROM users WHERE id=? AND role='student'", req.params.id);
-  if (!st) return res.status(404).json({ error: '학생을 찾을 수 없습니다.' });
-  await db.run('UPDATE users SET password_hash=? WHERE id=?', bcrypt.hashSync(String(password), 10), req.params.id);
-  res.json({ ok: true });
-}));
+## 👨‍👩‍👧 출석 · 학부모 알림 사용법
 
-app.patch('/api/admin/students/:id', auth, adminOnly, h(async (req, res) => {
-  const st = await db.get("SELECT * FROM users WHERE id=? AND role='student'", req.params.id);
-  if (!st) return res.status(404).json({ error: '학생을 찾을 수 없습니다.' });
-  const { name, grade, active } = req.body || {};
-  await db.run('UPDATE users SET name=?, grade=?, active=? WHERE id=?',
-    name !== undefined ? name : st.name,
-    grade !== undefined ? grade : st.grade,
-    active !== undefined ? (active ? 1 : 0) : st.active,
-    st.id);
-  res.json(await db.get('SELECT id, username, name, grade, active FROM users WHERE id=?', st.id));
-}));
+- **출석**: 학생은 홈 화면에서 등원/하원 버튼을 누릅니다. 운영 시작 시각(기본 10:00) 이후 등원하면 자동으로 '지각' 처리되며,
+  관리자는 학생 상세 → **출결 수정**에서 상태·시각·메모를 언제든 바로잡을 수 있습니다. (기준 시각은 `ATTEND_START`로 조정)
+- **학부모 열람 링크**: 관리자 → 학생 상세 → **🔗 학부모 링크**에서 자녀 전용 링크를 발급해 학부모에게 전달하면,
+  학부모는 로그인 없이 오늘 출결·공부시간·계획과 이번달 리포트를 확인합니다. (링크를 재발급하면 이전 링크는 만료)
+- **알림 문구 복사**: 관리자 → 학생 상세 → **💬 알림 문구 복사**를 누르면 그날 요약(출결·공부시간·계획 달성)이
+  텍스트로 복사됩니다. 카카오톡·문자에 붙여넣어 보내면 됩니다. (별도 문자 발송 비용 없음)
 
-/* ---------------- parent view (무인증, 토큰 기반) ---------------- */
-app.get('/api/admin/students/:id/parent-link', auth, adminOnly, h(async (req, res) => {
-  const st = await db.get("SELECT id, parent_token FROM users WHERE id=? AND role='student'", req.params.id);
-  if (!st) return res.status(404).json({ error: '학생을 찾을 수 없습니다.' });
-  let token = st.parent_token;
-  if (!token || req.query.regen === '1') {
-    token = crypto.randomBytes(9).toString('base64url');
-    await db.run('UPDATE users SET parent_token=? WHERE id=?', token, st.id);
-  }
-  res.json({ token, path: '/parent.html?t=' + token });
-}));
+## 🎨 커스터마이징
 
-app.get('/api/parent/:token', h(async (req, res) => {
-  const student = await db.get("SELECT id, name, grade FROM users WHERE parent_token=? AND role='student' AND active=1", req.params.token);
-  if (!student) return res.status(404).json({ error: '유효하지 않은 링크입니다.' });
-  const today = dateStrKST();
-  const attendance = await getAttendance(student.id, today);
-  const todaySec = (await db.get('SELECT COALESCE(SUM(duration_sec),0) s FROM study_sessions WHERE user_id=? AND study_date=?', student.id, today)).s;
-  const sessions = await db.all(`SELECT s.duration_sec, s.started_at, sub.name subject_name, sub.color subject_color
-    FROM study_sessions s LEFT JOIN subjects sub ON sub.id=s.subject_id WHERE s.user_id=? AND s.study_date=? ORDER BY s.started_at DESC`, student.id, today);
-  const plans = await db.all("SELECT content, done FROM plans WHERE user_id=? AND scope='daily' AND plan_date=? ORDER BY done, sort_order", student.id, today);
-  const monthly = await monthlyReport(student.id, today.slice(0, 7));
-  res.json({ student, today, attendStart: ATTEND_START, attendEnd: ATTEND_END, attendance, todaySec, sessions, plans, monthly });
-}));
+- **과목 목록 변경**: `db.js` 파일 상단의 `defaults` 배열에서 과목 이름·색상을 수정하세요.
+  (이미 만들어진 DB에는 반영되지 않으니, 과목을 바꾸려면 처음 실행 전에 수정하거나 `data/study.db`를 지우고 재실행)
+- **앱 이름·색상**: 화면 색상은 `public/styles.css` 상단 `:root` 변수에서 한 번에 조정할 수 있습니다.
 
-// SPA fallback (parent.html served statically; exclude it and api)
-app.get(/^(?!\/api|\/parent\.html).*/, (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+---
 
-// JSON error handler
-app.use((err, req, res, next) => {
-  console.error('[error]', err && err.message);
-  if (res.headersSent) return next(err);
-  res.status(500).json({ error: '서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.' });
-});
+## 🗂 폴더 구조
 
-db.ready.then(() => {
-  app.listen(PORT, () => console.log(`▶ 자율학습 관리 앱 실행 중: http://localhost:${PORT}`));
-}).catch((e) => { console.error('DB 초기화 실패:', e); process.exit(1); });
+```
+study-app/
+├─ server.js        # 백엔드 서버 (API, 인증)
+├─ db.js            # DB 연결·스키마·초기 데이터 (로컬 파일 / Turso 자동 전환)
+├─ package.json
+├─ render.yaml      # Render 배포 설정 (자동)
+├─ DEPLOY.md        # 인터넷 배포 단계별 가이드
+├─ .env.example     # 환경변수 예시
+├─ data/            # 로컬 DB 저장 위치 (study.db)
+└─ public/          # 프론트엔드 (학생·관리자·학부모 화면)
+   ├─ index.html
+   ├─ app.js
+   ├─ styles.css
+   └─ parent.html
+```
+
+## 🔐 보안 권장사항
+- 배포(인터넷 공개) 시 `JWT_SECRET`를 반드시 직접 지정하세요.
+- 기본 관리자 비밀번호(`admin1234`)는 첫 로그인 후 바로 변경하세요.
+- 인터넷 공개 시 HTTPS를 사용하세요 (Render 등은 자동 제공).
+
+---
+
+기술 스택: Node.js + Express, libSQL/SQLite (로컬 파일 또는 Turso 클라우드), JWT 인증, 순수 HTML/CSS/JS (외부 프레임워크 없음)

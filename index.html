@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>학습 리포트 · 스터디플랜</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Pretendard", -apple-system, "Malgun Gothic", sans-serif; background: #f1f3f8; color: #1f2430; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .toolbar { position: sticky; top: 0; display: flex; gap: 10px; justify-content: center; padding: 14px; background: #fff; border-bottom: 1px solid #e3e6ef; }
+    .btn { padding: 11px 20px; border-radius: 10px; font-weight: 700; font-size: 15px; border: none; cursor: pointer; }
+    .btn.primary { background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; }
+    .btn.ghost { background: #eef0f6; color: #444; }
+    .page { max-width: 780px; margin: 20px auto; background: #fff; padding: 40px 44px; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.08); }
+    .rhead { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #6366f1; padding-bottom: 14px; margin-bottom: 22px; }
+    .rhead .logo { font-size: 13px; color: #6366f1; font-weight: 800; letter-spacing: .02em; }
+    .rhead h1 { font-size: 24px; font-weight: 800; margin-top: 2px; }
+    .rhead .date { text-align: right; font-size: 14px; color: #5b6172; }
+    .rhead .date b { color: #1f2430; font-size: 16px; }
+    .who { display: flex; align-items: baseline; gap: 10px; margin-bottom: 20px; }
+    .who .name { font-size: 20px; font-weight: 800; }
+    .who .grade { color: #6b7280; font-size: 14px; }
+    .sec { margin-bottom: 20px; page-break-inside: avoid; }
+    .sec h2 { font-size: 13px; font-weight: 700; color: #6b7280; border-left: 4px solid #6366f1; padding-left: 8px; margin-bottom: 10px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .kpi { border: 1px solid #e3e6ef; border-radius: 10px; padding: 12px; text-align: center; }
+    .kpi .v { font-size: 20px; font-weight: 800; }
+    .kpi .k { font-size: 12px; color: #6b7280; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #eceef4; }
+    th { color: #6b7280; font-weight: 600; font-size: 12px; background: #f7f8fc; }
+    td.r, th.r { text-align: right; }
+    .bar-wrap { display: flex; align-items: center; gap: 10px; }
+    .bar-track { flex: 1; height: 8px; background: #eef0f6; border-radius: 6px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 6px; }
+    .plan { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px dashed #eceef4; font-size: 14px; }
+    .mark { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; font-size: 13px; font-weight: 800; flex: none; }
+    .mark.done { background: #dcfce7; color: #16a34a; }
+    .mark.no { background: #f3f4f6; color: #9ca3af; }
+    .plan.done .txt { text-decoration: line-through; color: #9ca3af; }
+    .pill { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
+    .comment { border: 1px solid #e3e6ef; border-radius: 10px; min-height: 90px; padding: 12px; color: #9ca3af; font-size: 13px; }
+    .foot { margin-top: 26px; text-align: center; color: #9ca3af; font-size: 12px; }
+    .muted { color: #6b7280; }
+    @media print {
+      body { background: #fff; }
+      .toolbar { display: none; }
+      .page { box-shadow: none; margin: 0; max-width: none; padding: 0 6mm; border-radius: 0; }
+      @page { size: A4; margin: 14mm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button class="btn primary" onclick="window.print()">📄 PDF로 저장 / 인쇄</button>
+    <button class="btn ghost" onclick="window.close()">닫기</button>
+  </div>
+  <div class="page" id="page"><div style="text-align:center;color:#9ca3af;padding:40px">불러오는 중…</div></div>
+
+  <script>
+    const ATT_LABEL = { present: '정상 등원', late: '지각', absent: '결석', excused: '사유결석' };
+    const ATT_COLOR = { present: '#16a34a', late: '#d97706', absent: '#dc2626', excused: '#7c3aed' };
+    function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+    function fmtDur(sec){sec=Math.floor(sec||0);const h=Math.floor(sec/3600),m=Math.round(sec%3600/60);if(h&&m)return `${h}시간 ${m}분`;if(h)return `${h}시간`;if(m)return `${m}분`;return '0분';}
+    function hhmm(ms){return ms?new Date(ms).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Seoul'}):'—';}
+    function krDate(d){const [y,m,dd]=d.split('-');return `${y}년 ${Number(m)}월 ${Number(dd)}일`;}
+
+    async function load(){
+      const q = new URLSearchParams(location.search);
+      const u = q.get('u'), d = q.get('d');
+      const token = localStorage.getItem('token');
+      const page = document.getElementById('page');
+      if(!token){ page.innerHTML = '<div style="text-align:center;color:#dc2626;padding:40px">관리자 로그인이 필요합니다. 앱에서 로그인 후 다시 열어주세요.</div>'; return; }
+      let r;
+      try {
+        const res = await fetch(`/api/admin/report?user_id=${encodeURIComponent(u)}&date=${encodeURIComponent(d||'')}`, { headers: { Authorization: 'Bearer ' + token } });
+        if(!res.ok) throw new Error();
+        r = await res.json();
+      } catch { page.innerHTML = '<div style="text-align:center;color:#dc2626;padding:40px">리포트를 불러오지 못했습니다.</div>'; return; }
+
+      const st = r.attendance ? r.attendance.status : null;
+      const subjTotal = Math.max(1, r.bySubject.reduce((a,b)=>a+b.sec,0));
+      document.title = `${r.student.name} 학습리포트 ${r.date}`;
+      page.innerHTML = `
+        <div class="rhead">
+          <div><div class="logo">📚 스터디플랜</div><h1>학습 리포트</h1></div>
+          <div class="date">일자<br><b>${krDate(r.date)}</b></div>
+        </div>
+        <div class="who"><span class="name">${esc(r.student.name)}</span>${r.student.grade?`<span class="grade">${esc(r.student.grade)}</span>`:''}<span class="grade">· 아이디 ${esc(r.student.username)}</span></div>
+
+        <div class="sec">
+          <h2>출결 · 학습 요약</h2>
+          <div class="kpis">
+            <div class="kpi"><div class="v" style="color:${st?ATT_COLOR[st]:'#9ca3af'}">${st?ATT_LABEL[st]:'미등원'}</div><div class="k">출결</div></div>
+            <div class="kpi"><div class="v">${hhmm(r.attendance&&r.attendance.check_in)}<span class="muted" style="font-size:12px"> ~ ${hhmm(r.attendance&&r.attendance.check_out)}</span></div><div class="k">등원 ~ 하원</div></div>
+            <div class="kpi"><div class="v">${fmtDur(r.totalSec)}</div><div class="k">총 공부시간</div></div>
+            <div class="kpi"><div class="v">${r.planStats.done}/${r.planStats.total} <span class="muted" style="font-size:13px">(${r.planStats.rate}%)</span></div><div class="k">계획 달성</div></div>
+          </div>
+          ${r.attendance&&r.attendance.note?`<div class="muted" style="font-size:13px;margin-top:8px">비고: ${esc(r.attendance.note)}</div>`:''}
+        </div>
+
+        <div class="sec">
+          <h2>과목별 공부시간</h2>
+          ${r.bySubject.length ? `<table><tbody>${r.bySubject.map(s=>`
+            <tr><td style="width:80px">${esc(s.name)}</td>
+            <td><div class="bar-wrap"><div class="bar-track"><div class="bar-fill" style="width:${Math.round(s.sec/subjTotal*100)}%;background:${s.color}"></div></div></div></td>
+            <td class="r" style="width:90px">${fmtDur(s.sec)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted" style="font-size:14px">공부 기록이 없습니다.</div>'}
+        </div>
+
+        <div class="sec">
+          <h2>공부 기록 (${r.sessions.length}건)</h2>
+          ${r.sessions.length ? `<table><thead><tr><th style="width:70px">시각</th><th style="width:90px">과목</th><th>메모</th><th class="r" style="width:80px">시간</th></tr></thead>
+          <tbody>${r.sessions.map(s=>`<tr><td>${hhmm(s.started_at)}</td><td>${esc(s.subject_name||'미지정')}</td><td class="muted">${esc(s.memo||'')}</td><td class="r">${fmtDur(s.duration_sec)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted" style="font-size:14px">기록 없음</div>'}
+        </div>
+
+        <div class="sec">
+          <h2>오늘 계획</h2>
+          ${r.plans.length ? r.plans.map(p=>`<div class="plan ${p.done?'done':''}"><span class="mark ${p.done?'done':'no'}">${p.done?'✓':'—'}</span><span class="txt">${esc(p.content)}</span></div>`).join('') : '<div class="muted" style="font-size:14px">등록된 계획 없음</div>'}
+        </div>
+
+        <div class="sec">
+          <h2>선생님 코멘트</h2>
+          <div class="comment">&nbsp;</div>
+        </div>
+
+        <div class="foot">스터디플랜 · 학습 관리 리포트 · 생성 ${krDate(r.date)}</div>`;
+    }
+    load();
+  </script>
+</body>
+</html>
